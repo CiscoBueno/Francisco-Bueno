@@ -221,8 +221,8 @@
                     <button id="btn-reset-hover" type="button" class="px-3 py-1.5 text-xs font-semibold bg-gray-900 text-white rounded-md hover:bg-gray-800 transition-colors">
                         Reset to Hover (0&deg;, 0&deg;, 0&deg;)
                     </button>
-                    <button id="btn-preset-pitch" type="button" class="px-3 py-1.5 text-xs font-medium bg-gray-100 text-gray-700 border border-gray-200 rounded-md hover:bg-gray-200 transition-colors">
-                        Pitch Down (0&deg;, 25&deg;, 0&deg;)
+                    <button id="btn-loop-arch" type="button" class="px-3 py-1.5 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-md hover:bg-blue-100 transition-colors">
+                        Loop Over Arch
                     </button>
                 </div>
 
@@ -649,7 +649,16 @@
         const rateQEl = document.getElementById('rate-q');
         const rateREl = document.getElementById('rate-r');
 
+        
+        let isLooping = false;
+        let loopAngle = 0;
+        let dronePos = { x: 0, y: 0, z: 0 };
+        const loopRadius = 1.65;
+        const loopCenterZ = 1.65;
+        const loopSpeed = 1.45; // rad/s
+
         function setTargets(rDeg, pDeg, yDeg) {
+            isLooping = false;
             const r = Math.max(-85, Math.min(85, Number(rDeg) || 0));
             const p = Math.max(-85, Math.min(85, Number(pDeg) || 0));
             const y = Math.max(-180, Math.min(180, Number(yDeg) || 0));
@@ -667,8 +676,17 @@
         [pitchInput, pitchSlider].forEach(el => el.addEventListener('input', (e) => setTargets(rollInput.value, e.target.value, yawInput.value)));
         [yawInput, yawSlider].forEach(el => el.addEventListener('input', (e) => setTargets(rollInput.value, pitchInput.value, e.target.value)));
 
-        document.getElementById('btn-reset-hover').addEventListener('click', () => setTargets(0, 0, 0));
-        document.getElementById('btn-preset-pitch').addEventListener('click', () => setTargets(0, 25, 0));
+        document.getElementById('btn-reset-hover').addEventListener('click', () => {
+            isLooping = false;
+            loopAngle = 0;
+            setTargets(0, 0, 0);
+        });
+
+        document.getElementById('btn-loop-arch').addEventListener('click', () => {
+            setTargets(0, 0, 0);
+            isLooping = true;
+            loopAngle = 0;
+        });
 
         let lastTime = performance.now();
 
@@ -678,13 +696,35 @@
             lastTime = now;
 
             const responseGain = 4.5;
-            const phiDot = (state.targetPhi - state.phi) * responseGain;
-            const thetaDot = (state.targetTheta - state.theta) * responseGain;
-            const psiDot = (state.targetPsi - state.psi) * responseGain;
+            let phiDot = (state.targetPhi - state.phi) * responseGain;
+            let thetaDot = (state.targetTheta - state.theta) * responseGain;
+            let psiDot = (state.targetPsi - state.psi) * responseGain;
 
-            state.phi += phiDot * dt;
-            state.theta += thetaDot * dt;
-            state.psi += psiDot * dt;
+            if (isLooping) {
+                loopAngle += loopSpeed * dt;
+                if (loopAngle >= Math.PI * 2) {
+                    isLooping = false;
+                    loopAngle = 0;
+                    state.theta = 0;
+                    state.targetTheta = 0;
+                    dronePos.x = 0;
+                    dronePos.z = 0;
+                    thetaDot = 0;
+                } else {
+                    dronePos.x = loopRadius * Math.sin(loopAngle);
+                    dronePos.z = loopCenterZ - loopRadius * Math.cos(loopAngle);
+                    state.theta = -loopAngle;
+                    thetaDot = -loopSpeed;
+                }
+                state.phi += phiDot * dt;
+                state.psi += psiDot * dt;
+            } else {
+                state.phi += phiDot * dt;
+                state.theta += thetaDot * dt;
+                state.psi += psiDot * dt;
+                dronePos.x += (0 - dronePos.x) * responseGain * dt;
+                dronePos.z += (0 - dronePos.z) * responseGain * dt;
+            }
 
             const cPhi = Math.cos(state.phi), sPhi = Math.sin(state.phi);
             const cTheta = Math.cos(state.theta), sTheta = Math.sin(state.theta);
@@ -703,13 +743,19 @@
             const R32 = cTheta * sPhi;
             const R33 = cTheta * cPhi;
 
-            // Direct application to the 3D mesh (NWU and FLU share the exact same right-handed basis)
+            // Apply rotation and live loop position to the 3D quadcopter
             droneGroup.matrix.set(
-                R11, R12, R13, 0,
-                R21, R22, R23, 0,
-                R31, R32, R33, 0,
+                R11, R12, R13, dronePos.x,
+                R21, R22, R23, dronePos.y,
+                R31, R32, R33, dronePos.z,
                 0,   0,   0,   1
             );
+
+            // Keep the dashed inertial position vector connected to the drone CG
+            const posAttr = refLine.geometry.attributes.position;
+            posAttr.setXYZ(1, dronePos.x, dronePos.y, dronePos.z);
+            posAttr.needsUpdate = true;
+            refLine.computeLineDistances();
 
             // Equation (18): Body Angular Rates [p, q, r]^T from Euler Attitude Rates
             const pRate = phiDot - sTheta * psiDot;
@@ -727,7 +773,7 @@
 
             // Spin propellers
             propellers.forEach((prop) => {
-                const baseOmega = 35;
+                const baseOmega = isLooping ? 55 : 35;
                 prop.group.rotation.z += prop.dir * baseOmega * dt;
             });
 
