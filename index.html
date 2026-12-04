@@ -224,6 +224,9 @@
                     <button id="btn-loop-arch" type="button" class="px-3 py-1.5 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-md hover:bg-blue-100 transition-colors">
                         Loop Over Arch
                     </button>
+                    <button id="btn-iso-view" type="button" class="px-3 py-1.5 text-xs font-medium bg-gray-100 text-gray-700 border border-gray-200 rounded-md hover:bg-gray-200 transition-colors">
+                        Isometric View
+                    </button>
                 </div>
 
                 <!-- Live Math Telemetry (Equations 1 & 18) -->
@@ -584,20 +587,24 @@
         let camAzimuth = 0.55;
         let camElevation = 0.22;
         let camRadius = 5.0;
+        let camTargetZ = 0.2;
         let isDragging = false;
         let prevMouse = { x: 0, y: 0 };
 
         function updateCameraPosition() {
             camera.position.x = camRadius * Math.cos(camElevation) * Math.cos(camAzimuth);
             camera.position.y = camRadius * Math.cos(camElevation) * Math.sin(camAzimuth);
-            camera.position.z = camRadius * Math.sin(camElevation);
-            camera.lookAt(0, 0, 0.2);
+            camera.position.z = camTargetZ + camRadius * Math.sin(camElevation);
+            camera.lookAt(0, 0, camTargetZ);
         }
         updateCameraPosition();
 
-        container.addEventListener('pointerdown', (e) => {
-            isDragging = true;
-            prevMouse = { x: e.clientX, y: e.clientY };
+        document.getElementById('btn-iso-view').addEventListener('click', () => {
+            camAzimuth = Math.PI / 4;                   // 45 deg
+            camElevation = Math.atan(1 / Math.sqrt(2)); // ~35.26 deg (true isometric)
+            camRadius = 7.8;
+            camTargetZ = 1.15;
+            updateCameraPosition();
         });
         window.addEventListener('pointerup', () => { isDragging = false; });
         window.addEventListener('pointermove', (e) => {
